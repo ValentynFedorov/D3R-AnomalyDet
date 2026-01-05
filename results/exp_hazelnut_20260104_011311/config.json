@@ -1,0 +1,37 @@
+{
+  "args": {
+    "data_root": "data",
+    "category": "hazelnut",
+    "img_size": 256,
+    "batch_size": 8,
+    "seed": 42,
+    "ae_epochs": 50,
+    "ae_perc_epochs": 50,
+    "ae_grad_epochs": 50,
+    "ae_grad_perc_epochs": 50,
+    "d3r_epochs": 50,
+    "d3r_fft_weight": 0.2,
+    "d3r_corrupt_p": 0.5,
+    "include_d3r_ssim": false,
+    "d3r_ssim_weight": 0.5,
+    "stfpm_epochs": 30,
+    "no_patchcore": false,
+    "ablation_only": false,
+    "include_ae_grad": false,
+    "skip_ae": true
+  },
+  "env": {
+    "python": "3.12.10 (tags/v3.12.10:0cc8128, Apr  8 2025, 12:21:36) [MSC v.1943 64 bit (AMD64)]",
+    "torch": "2.5.1+cu121",
+    "cuda_available": true,
+    "device": "cuda",
+    "gpu_name": "NVIDIA GeForce RTX 3050 Ti Laptop GPU"
+  },
+  "methods": [
+    "d3r_mse",
+    "d3r_fft",
+    "padim_resnet18",
+    "stfpm_resnet18",
+    "patchcore_lite_resnet18"
+  ]
+}
