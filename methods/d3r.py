@@ -32,14 +32,7 @@ def _reduce_map(anomaly_map: torch.Tensor, mode: str = "max", topk_frac: float =
 
 
 def fft_loss(pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-    """Spectral loss via FFT magnitude difference.
-
-    Uses rfft2 and compares magnitude spectra (L1).
-    pred/target expected in [0,1].
-
-    Note: when training with AMP, tensors may be float16. FFT over complex-half can be
-    problematic/experimental, so we upcast to float32 explicitly.
-    """
+    """Spectral loss via FFT magnitude difference."""
     pred = pred.float()
     target = target.float()
 
@@ -53,30 +46,17 @@ def fft_loss(pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
 
 
 def corrupt_batch(
-    imgs: torch.Tensor,
-    p: float = 0.5,
-    max_defects: int = 3,
-    min_size: int = 5,
-    max_size: int = 24,
-    cutpaste_prob: float = 0.35,
-    noise_prob: float = 0.35,
-    rect_prob: float = 0.30,
-    noise_sigma: float = 0.2,
+        imgs: torch.Tensor,
+        p: float = 0.5,
+        max_defects: int = 3,
+        min_size: int = 5,
+        max_size: int = 24,
+        cutpaste_prob: float = 0.35,
+        noise_prob: float = 0.35,
+        rect_prob: float = 0.30,
+        noise_sigma: float = 0.2,
 ) -> torch.Tensor:
-    """Create synthetic anomalies on a batch (self-supervised denoising/inpainting).
-
-    This function operates purely in torch so it can run on GPU.
-
-    Corruptions:
-      - rect: fill random rectangles with 0 or 1
-      - noise: add gaussian noise inside a patch
-      - cutpaste: paste a patch from another image in the batch
-
-    Args:
-        imgs: (B,C,H,W) in [0,1]
-    Returns:
-        corrupted imgs (same shape)
-    """
+    """Create synthetic anomalies on a batch with improved blending (Foreign Patch Interpolation)."""
     b, c, h, w = imgs.shape
     out = imgs.clone()
 
@@ -101,20 +81,27 @@ def corrupt_batch(
             if t == 0:
                 # Rectangle (black/white)
                 color = float(torch.randint(0, 2, (1,), device=imgs.device).item())
-                out[i, :, y0 : y0 + dy, x0 : x0 + dx] = color
+                out[i, :, y0: y0 + dy, x0: x0 + dx] = color
 
             elif t == 1:
                 # Gaussian noise patch
-                patch = out[i, :, y0 : y0 + dy, x0 : x0 + dx]
+                patch = out[i, :, y0: y0 + dy, x0: x0 + dx]
                 noise = noise_sigma * torch.randn_like(patch)
                 patch = torch.clamp(patch + noise, 0.0, 1.0)
-                out[i, :, y0 : y0 + dy, x0 : x0 + dx] = patch
+                out[i, :, y0: y0 + dy, x0: x0 + dx] = patch
 
             else:
-                # CutPaste patch from another image in batch
+                # CutPaste patch from another image in batch with Alpha Blending
                 j = int(torch.randint(0, b, (1,), device=imgs.device).item())
-                src = imgs[j, :, y0 : y0 + dy, x0 : x0 + dx]
-                out[i, :, y0 : y0 + dy, x0 : x0 + dx] = src
+                src = imgs[j, :, y0: y0 + dy, x0: x0 + dx]
+                dest = out[i, :, y0: y0 + dy, x0: x0 + dx]
+
+                # Random alpha in [0.1, 0.5] for "Foreign Patch Interpolation"
+                # This makes the defect look more like a stain or subtle texture change
+                alpha = torch.rand(1, device=imgs.device) * 0.4 + 0.1
+
+                blended = dest * (1 - alpha) + src * alpha
+                out[i, :, y0: y0 + dy, x0: x0 + dx] = blended
 
     return out
 
@@ -143,14 +130,7 @@ class D3RConfig:
 
 
 class D3RNet:
-    """Dual-domain denoising reconstruction (D3R-Net).
-
-    Train: input = synthetically corrupted good images, target = clean images.
-    Test:  input = real test images, output = healed reconstruction.
-          anomaly map = |input - recon|.
-
-    With fft_weight>0, adds spectral loss in Fourier domain.
-    """
+    """Dual-domain denoising reconstruction (D3R-Net)."""
 
     def __init__(self, cfg: D3RConfig, name: str):
         self.cfg = cfg
@@ -158,7 +138,6 @@ class D3RNet:
         self.model = ConvAutoencoder()
 
     def _save_healing_demo(self, train_loader, device: torch.device, out_dir: str) -> None:
-        """Save a small figure demonstrating synthetic corruption -> reconstruction -> clean target."""
         try:
             batch = next(iter(train_loader))
         except Exception:
@@ -185,8 +164,6 @@ class D3RNet:
         corr = corrupted.detach().cpu()
         rec = recon.detach().cpu()
 
-        import matplotlib.pyplot as plt
-
         fig, axes = plt.subplots(clean.size(0), 3, figsize=(10, 3 * clean.size(0)))
         if clean.size(0) == 1:
             axes = np.expand_dims(axes, 0)
@@ -196,7 +173,7 @@ class D3RNet:
             a0.imshow(clean[i].permute(1, 2, 0).clamp(0, 1))
             a0.set_title("Clean target")
             a1.imshow(corr[i].permute(1, 2, 0).clamp(0, 1))
-            a1.set_title("Corrupted input")
+            a1.set_title("Corrupted (Blended)")
             a2.imshow(rec[i].permute(1, 2, 0).clamp(0, 1))
             a2.set_title("Reconstruction")
 
@@ -298,7 +275,7 @@ class D3RNet:
         ckpt = os.path.join(out_dir, "model.pth")
         torch.save(self.model.state_dict(), ckpt)
 
-        # Methods-section figure: demonstrate synthetic corruption (self-supervised) and healing
+        # Methods-section figure
         self._save_healing_demo(train_loader, device, out_dir)
 
         # Plot loss curves
